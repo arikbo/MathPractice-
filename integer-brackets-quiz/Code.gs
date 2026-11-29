@@ -1,0 +1,35 @@
+// Google Apps Script — bound to a private Google Sheet.
+// Run setup() once in the script editor, then deploy as a web app.
+const KEY = 'BRACKETS_QUIZ_SHEET';
+const TAB = 'ציוני בוחן הסרת סוגריים';
+const SOL = [['7-3',4],['-8+5',-3],['9-4',5],['-6+2',-4],['4-7+6',3],['-3-5+10',2],['8+2-5+1',6],['-4+9-3+2',4],['5-3+4+2-6',2],['-7-2+8+3-1',1]];
+function setup(){
+  const ss=SpreadsheetApp.getActiveSpreadsheet();
+  if(!ss) throw new Error('Open this script from a private Google Sheet.');
+  PropertiesService.getScriptProperties().setProperty(KEY,ss.getId());
+  let sh=ss.getSheetByName(TAB);
+  if(!sh) sh=ss.insertSheet(TAB);
+  if(sh.getLastRow()===0){
+    sh.appendRow(['מזהה הגשה','מועד קליטה','שם תלמיד','כיתה','ציון',...SOL.flatMap((_,i)=>['שאלה '+(i+1)+' ללא סוגריים','שאלה '+(i+1)+' תוצאה'])]);
+    sh.setFrozenRows(1);sh.setRightToLeft(true);sh.getRange(1,1,1,25).setFontWeight('bold').setBackground('#dceaf7');
+  }
+}
+function out(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON)}
+function clean(s){return s.trim().replace(/[−–—﹣]/g,'-').replace(/\s/g,'').replace(/^\+/,'')}
+function safe(s){return /^[=+\-@\t\r\n]/.test(s)?"'"+s:s}
+function doPost(e){
+  let lock;
+  try{
+    const raw=e.postData.contents;if(raw.length>10000)return out({ok:false});
+    const r=JSON.parse(raw);
+    if(!r||typeof r.id!=='string'||!/^[A-Za-z0-9-]{8,80}$/.test(r.id)||typeof r.student!=='string'||!r.student.trim()||r.student.length>80||!/^ז[1-8]$/.test(r.cls)||!Array.isArray(r.answers)||r.answers.length!==10)return out({ok:false});
+    if(r.answers.some(x=>!x||typeof x.s!=='string'||x.s.length>80||!x.s.trim()||typeof x.a!=='string'||x.a.length>12||! /^[+-]?\d+$/.test(x.a.trim().replace(/[−–—﹣]/g,'-'))))return out({ok:false});
+    const score=r.answers.reduce((n,x,i)=>n+(clean(x.s)===SOL[i][0]?5:0)+(Number(x.a.trim().replace(/[−–—﹣]/g,'-'))===SOL[i][1]?5:0),0);
+    lock=LockService.getScriptLock();lock.waitLock(10000);
+    const sh=SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty(KEY)).getSheetByName(TAB);
+    const last=sh.getLastRow();
+    if(last>1&&sh.getRange(2,1,last-1,1).createTextFinder(r.id).matchEntireCell(true).findNext())return out({ok:true,id:r.id});
+    sh.appendRow([r.id,new Date(),safe(r.student.trim()),r.cls,score,...r.answers.flatMap(x=>[safe(x.s),safe(x.a)])]);
+    SpreadsheetApp.flush();return out({ok:true,id:r.id});
+  }catch(err){return out({ok:false})}finally{if(lock)try{lock.releaseLock()}catch(_){}}
+}

@@ -10,8 +10,8 @@ function setup(){
   let sh=ss.getSheetByName(TAB);
   if(!sh) sh=ss.insertSheet(TAB);
   if(sh.getLastRow()===0){
-    sh.appendRow(['מזהה הגשה','מועד קליטה','שם תלמיד','כיתה','ציון',...SOL.flatMap((_,i)=>['שאלה '+(i+1)+' ללא סוגריים','שאלה '+(i+1)+' תוצאה'])]);
-    sh.setFrozenRows(1);sh.setRightToLeft(true);sh.getRange(1,1,1,25).setFontWeight('bold').setBackground('#dceaf7');
+    sh.appendRow(['מזהה הגשה','מועד קליטה','שם תלמיד','כיתה','ציון',...SOL.map((_,i)=>'שאלה '+(i+1)+' ללא סוגריים'),'תשובת בונוס','נקודות בונוס','ציון כולל']);
+    sh.setFrozenRows(1);sh.setRightToLeft(true);sh.getRange(1,1,1,18).setFontWeight('bold').setBackground('#dceaf7');
   }
 }
 function out(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON)}
@@ -23,13 +23,15 @@ function doPost(e){
     const raw=e.postData.contents;if(raw.length>10000)return out({ok:false});
     const r=JSON.parse(raw);
     if(!r||typeof r.id!=='string'||!/^[A-Za-z0-9-]{8,80}$/.test(r.id)||typeof r.student!=='string'||!r.student.trim()||r.student.length>80||!/^ז[1-8]$/.test(r.cls)||!Array.isArray(r.answers)||r.answers.length!==10)return out({ok:false});
-    if(r.answers.some(x=>!x||typeof x.s!=='string'||x.s.length>80||!x.s.trim()||typeof x.a!=='string'||x.a.length>12||! /^[+-]?\d+$/.test(x.a.trim().replace(/[−–—﹣]/g,'-'))))return out({ok:false});
-    const score=r.answers.reduce((n,x,i)=>n+(clean(x.s)===SOL[i][0]?5:0)+(Number(x.a.trim().replace(/[−–—﹣]/g,'-'))===SOL[i][1]?5:0),0);
+    if(r.answers.some(x=>!x||typeof x.s!=='string'||x.s.length>80||!x.s.trim()))return out({ok:false});
+    if(typeof r.bonus!=='string'||r.bonus.length>12||(r.bonus.trim()&&!/^[+-]?\d+$/.test(r.bonus.trim().replace(/[−–—﹣]/g,'-'))))return out({ok:false});
+    const score=r.answers.reduce((n,x,i)=>n+(clean(x.s)===SOL[i][0]?10:0),0);
+    const bonusPoints=r.bonus.trim()&&Number(r.bonus.trim().replace(/[−–—﹣]/g,'-'))===SOL[9][1]?10:0;
     lock=LockService.getScriptLock();lock.waitLock(10000);
     const sh=SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty(KEY)).getSheetByName(TAB);
     const last=sh.getLastRow();
     if(last>1&&sh.getRange(2,1,last-1,1).createTextFinder(r.id).matchEntireCell(true).findNext())return out({ok:true,id:r.id});
-    sh.appendRow([r.id,new Date(),safe(r.student.trim()),r.cls,score,...r.answers.flatMap(x=>[safe(x.s),safe(x.a)])]);
+    sh.appendRow([r.id,new Date(),safe(r.student.trim()),r.cls,score,...r.answers.map(x=>safe(x.s)),safe(r.bonus),bonusPoints,score+bonusPoints]);
     SpreadsheetApp.flush();return out({ok:true,id:r.id});
   }catch(err){return out({ok:false})}finally{if(lock)try{lock.releaseLock()}catch(_){}}
 }
